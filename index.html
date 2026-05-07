@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Neon Gravitational Lens</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body {
+  overflow:hidden; background:#000; font-family:'Courier New',monospace; color:#f0f;
+  text-shadow:0 0 5px #f0f; cursor:grab;
+}
+canvas{ display:block; }
+.controls{
+  position:absolute; top:20px; left:20px; background:rgba(0,0,0,0.7);
+  padding:12px; border-radius:8px; border:1px solid rgba(255,0,255,0.3);
+  backdrop-filter:blur(4px); z-index:100; user-select:none; width:200px; font-size:12px;
+}
+h2{ margin-bottom:8px; color:#0ff; text-shadow:0 0 8px #0ff; font-size:14px; }
+.control-group{ margin-bottom:8px; }
+label{ display:block; font-size:10px; color:#ff0; margin-bottom:3px; }
+.value-display{ float:right; color:#fff; font-weight:bold; }
+input[type=range]{ width:100%; accent-color:#f0f; }
+select{
+  width:100%; padding:4px; background:#111; color:#f0f; border:1px solid #f0f;
+  border-radius:4px; font-family:inherit; font-size:11px;
+}
+.buttons{ display:flex; gap:6px; margin-top:8px; }
+button{
+  flex:1; padding:6px; background:transparent; border:1px solid #0ff; color:#0ff;
+  border-radius:4px; cursor:pointer; font-family:inherit; font-size:10px;
+}
+button:hover{ background:rgba(0,255,255,0.1); }
+.stats{
+  position:absolute; top:20px; right:20px; color:#0f0;
+  text-shadow:0 0 8px #0f0; font-size:12px; background:rgba(0,0,0,0.7);
+  padding:8px; border-radius:6px; border:1px solid rgba(0,255,0,0.3);
+}
+.instructions{
+  position:absolute; bottom:12px; left:50%; transform:translateX(-50%);
+  color:#888; font-size:11px; text-align:center; max-width:500px; pointer-events:none;
+}
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<div class="controls">
+<h2>◎ NEON GRAVITATIONAL LENS</h2>
+<div class="control-group">
+<label>Mass (Einstein R) <span class="value-display" id="massVal">80</span></label>
+<input type="range" id="mass" min="20" max="200" value="80">
+</div>
+<div class="control-group">
+<label>Stars <span class="value-display" id="starCountVal">300</span></label>
+<input type="range" id="starCount" min="50" max="1000" value="300">
+</div>
+<div class="control-group">
+<label>Star Size <span class="value-display" id="starSizeVal">2</span></label>
+<input type="range" id="starSize" min="1" max="5" step="0.5" value="2">
+</div>
+<div class="control-group">
+<label>Glow (px) <span class="value-display" id="glowVal">6</span></label>
+<input type="range" id="glow" min="0" max="20" value="6">
+</div>
+<div class="control-group">
+<label>Color Mode</label>
+<select id="colorMode">
+  <option value="rainbow">Rainbow</option>
+  <option value="white">White</option>
+  <option value="cyan">Cyan</option>
+  <option value="magenta">Magenta</option>
+  <option value="fire">Fire</option>
+</select>
+</div>
+<div class="control-group">
+<label>Show Source</label>
+<select id="showSource">
+  <option value="no">No (lensed only)</option>
+  <option value="faint">Faint</option>
+  <option value="outline">Outline</option>
+</select>
+</div>
+<div class="buttons">
+<button id="pauseBtn">Pause</button>
+<button id="resetBtn">Center Lens</button>
+<button id="regenBtn">New Stars</button>
+</div>
+</div>
+
+<div class="stats">
+<div>Images: <span id="imageCount">0</span></div>
+<div>FPS: <span id="fps">60</span></div>
+</div>
+
+<div class="instructions">
+Gravitational lensing by a point mass. Drag to move the black hole. Stars bend into arcs and duplicate.
+</div>
+
+<script>
+const canvas=document.getElementById('canvas'); const ctx=canvas.getContext('2d');
+const massSlider=document.getElementById('mass'); const starCountSlider=document.getElementById('starCount');
+const starSizeSlider=document.getElementById('starSize'); const glowSlider=document.getElementById('glow');
+const colorSel=document.getElementById('colorMode'); const showSourceSel=document.getElementById('showSource');
+const pauseBtn=document.getElementById('pauseBtn'); const resetBtn=document.getElementById('resetBtn'); const regenBtn=document.getElementById('regenBtn');
+const imageCountEl=document.getElementById('imageCount'); const fpsEl=document.getElementById('fps');
+
+function updateDisplays(){
+  document.getElementById('massVal').textContent=massSlider.value;
+  document.getElementById('starCountVal').textContent=starCountSlider.value;
+  document.getElementById('starSizeVal').textContent=starSizeSlider.value;
+  document.getElementById('glowVal').textContent=glowSlider.value;
+}
+[massSlider,starCountSlider,starSizeSlider,glowSlider].forEach(e=>e.addEventListener('input',updateDisplays));
+
+let width,height; let running=true; let lastTime=0; let frameCount=0; let lastFpsTime=0;
+let stars=[]; let lens={x:0, y:0}; let thetaE=80; // Einstein radius in pixels
+let isDragging=false;
+
+function resize(){ width=canvas.width=window.innerWidth; height=canvas.height=window.innerHeight; lens.x=width/2; lens.y=height/2; }
+window.addEventListener('resize',resize); resize();
+
+function randStar(){
+  // Random position across the canvas, with some margin
+  const margin = 100;
+  return {
+    x: Math.random()*(width+2*margin)-margin,
+    y: Math.random()*(height+2*margin)-margin,
+    hue: Math.random()*360,
+    baseSize: 1 + Math.random()*2
+  };
+}
+
+function generateStars(){
+  stars=[];
+  const N=parseInt(starCountSlider.value);
+  for(let i=0;i<N;i++) stars.push(randStar());
+}
+generateStars();
+
+canvas.addEventListener('mousedown',e=>{
+  isDragging=true;
+  lens.x=e.clientX; lens.y=e.clientY;
+});
+canvas.addEventListener('mousemove',e=>{
+  if(isDragging){
+    lens.x=e.clientX; lens.y=e.clientY;
+  }
+});
+canvas.addEventListener('mouseup',()=>isDragging=false);
+canvas.addEventListener('mouseleave',()=>isDragging=false);
+canvas.addEventListener('touchstart',e=>{
+  isDragging=true;
+  lens.x=e.touches[0].clientX; lens.y=e.touches[0].clientY;
+});
+canvas.addEventListener('touchmove',e=>{
+  if(isDragging){
+    lens.x=e.touches[0].clientX; lens.y=e.touches[0].clientY;
+  }
+});
+canvas.addEventListener('touchend',()=>isDragging=false);
+
+resetBtn.addEventListener('click',()=>{ lens.x=width/2; lens.y=height/2; });
+regenBtn.addEventListener('click', generateStars);
+pauseBtn.addEventListener('click',()=>{ running=!running; pauseBtn.textContent=running?'Pause':'Resume'; });
+
+massSlider.addEventListener('input',()=>{ thetaE = parseFloat(massSlider.value); });
+starCountSlider.addEventListener('change', generateStars);
+
+function drawBlackHole(){
+  const bhRadius = 8;
+  const photonRing = 14;
+
+  // Event horizon (black)
+  ctx.beginPath(); ctx.arc(lens.x, lens.y, bhRadius, 0, Math.PI*2);
+  ctx.fillStyle = '#000';
+  ctx.fill();
+
+  // Accretion glow ring
+  ctx.beginPath(); ctx.arc(lens.x, lens.y, photonRing, 0, Math.PI*2);
+  const glowCol = `hsl(${(hueCycle)%360},100%,60%)`;
+  ctx.strokeStyle = glowCol;
+  ctx.lineWidth = 3;
+  ctx.shadowColor = glowCol;
+  ctx.shadowBlur = 15;
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+}
+
+function drawStar(star, imageIndex, r, angle){
+  const x = lens.x + Math.cos(angle)*r;
+  const y = lens.y + Math.sin(angle)*r;
+
+  const size = parseFloat(starSizeSlider.value);
+  const glow = parseFloat(glowSlider.value);
+  const colorMode = colorSel.value;
+  let col;
+  if(colorMode === 'rainbow') col = `hsl(${(star.hue + hueCycle)%360},100%,60%)`;
+  else if(colorMode === 'white') col = '#fff';
+  else if(colorMode === 'cyan') col = '#0ff';
+  else if(colorMode === 'magenta') col = '#f0f';
+  else if(colorMode === 'fire') col = `hsl(${20 + Math.random()*40},100%,60%)`;
+
+  ctx.beginPath(); ctx.arc(x, y, size, 0, Math.PI*2);
+  ctx.fillStyle = col;
+  ctx.shadowColor = col; ctx.shadowBlur = glow;
+  ctx.fill(); ctx.shadowBlur = 0;
+
+  // Optionally draw source (faint original position)
+  if(showSourceSel.value !== 'no'){
+    ctx.beginPath(); ctx.arc(star.x, star.y, size*0.6, 0, Math.PI*2);
+    ctx.strokeStyle = colorMode==='rainbow'? `hsla(${(star.hue+hueCycle)%360},100%,60%,0.3)` : `rgba(255,255,255,0.2)`;
+    ctx.lineWidth = 1;
+    if(showSourceSel.value === 'outline') ctx.stroke();
+    else ctx.fillStyle = ctx.strokeStyle.replace(')', ',0.2)').replace('rgb','rgba').replace('#','rgba(0,0,0,'); // hack
+    // Actually for 'faint' just draw with low alpha
+    if(showSourceSel.value === 'faint'){
+      ctx.fillStyle = colorMode==='rainbow'? `hsla(${(star.hue+hueCycle)%360},100%,60%,0.15)` : `rgba(255,255,255,0.1)`;
+      ctx.fill();
+    }
+  }
+}
+
+let hueCycle = 0;
+
+function animate(timestamp){
+  const delta = timestamp - lastTime || 16; lastTime = timestamp;
+  frameCount++;
+  if(timestamp - lastFpsTime >= 1000){
+    fpsEl.textContent = frameCount; frameCount = 0; lastFpsTime = timestamp;
+  }
+  if(running){
+    hueCycle = (hueCycle + 0.1*delta) % 360;
+    ctx.fillStyle='rgba(0,0,0,0.2)'; ctx.fillRect(0,0,width,height);
+
+    thetaE = parseFloat(massSlider.value);
+    const showSource = showSourceSel.value;
+    let imageCount = 0;
+
+    // Draw black hole first (so stars appear on top)
+    drawBlackHole();
+
+    for(let i=0;i<stars.length;i++){
+      const star = stars[i];
+      const dx = star.x - lens.x;
+      const dy = star.y - lens.y;
+      const beta = Math.sqrt(dx*dx + dy*dy);
+      // Avoid division by zero; if star exactly at lens, skip (or treat as ring)
+      if(beta < 1) continue; // too near, effectively hidden
+
+      const sqrtTerm = Math.sqrt(beta*beta + 4*thetaE*thetaE);
+      const r1 = (beta + sqrtTerm)/2;
+      const r2 = (sqrtTerm - beta)/2;
+      const angle = Math.atan2(dy, dx);
+
+      // Image 1 (same side as source)
+      drawStar(star, 1, r1, angle);
+      imageCount++;
+      // Image 2 (opposite side)
+      if(r2 > 1){ // if very small, skip to avoid clutter
+        drawStar(star, 2, r2, angle + Math.PI);
+        imageCount++;
+      }
+    }
+    imageCountEl.textContent = imageCount;
+  }
+  requestAnimationFrame(animate);
+}
+
+updateDisplays(); animate(0);
+</script>
+</body>
+</html>
